@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createServiceClient } from "@/lib/supabase/server";
+import { createClient, createServiceClient } from "@/lib/supabase/server";
 import { processPathaoWebhookEvent } from "@/lib/pathao/webhook-processor";
 
 /**
@@ -9,6 +9,9 @@ import { processPathaoWebhookEvent } from "@/lib/pathao/webhook-processor";
  */
 export async function POST(request: NextRequest) {
   try {
+    const { data: { user } } = await (await createClient()).auth.getUser();
+    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
     const body = await request.json();
     const supabase = createServiceClient();
 

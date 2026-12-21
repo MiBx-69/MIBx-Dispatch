@@ -16,6 +16,7 @@ import {
   getShopifyOrderFulfillments,
 } from "@/lib/shopify/client";
 import { logOrderEvent } from "@/lib/audit";
+import { buildItemDescription, getTotalQuantity } from "@/lib/pathao/item-description";
 
 export interface DispatchParams {
   order_id: string;
@@ -49,10 +50,10 @@ export async function executeDispatchOrder(params: DispatchParams, profileId?: s
     recipient_area,
     delivery_type = 48,
     item_type = 2,
-    item_quantity = 1,
+    item_quantity: requestedQuantity,
     item_weight = 0.5,
     amount_to_collect,
-    item_description,
+    item_description: requestedDescription,
     special_instruction,
     force = false,
   } = params;
@@ -96,34 +97,41 @@ export async function executeDispatchOrder(params: DispatchParams, profileId?: s
 
   // 1. Atomic Concurrency Lock: Prevent duplicate consignments during concurrent requests
   const nowIso = new Date().toISOString();
-  const { data: activeClaim } = await supabase
-    .from("dispatch_claims")
-    .select("*")
-    .eq("order_id", order.id)
-    .eq("status", "in_progress")
-    .gt("expires_at", nowIso)
-    .maybeSingle();
+  // Insert is atomic (order_id is the primary key); an old claim is taken over only if finished or expired.
+  const claim = {
+    order_id: order.id,
+    claimed_at: nowIso,
+    status: "in_progress",
+    expires_at: new Date(Date.now() + 120_000).toISOString(),
+    error_message: null,
+  };
+  const { error: insertError } = await supabase.from("dispatch_claims").insert(claim);
+  let claimed = !insertError;
+  if (insertError?.code === "23505") {
+    const { data: taken } = await supabase
+      .from("dispatch_claims")
+      .update(claim)
+      .eq("order_id", order.id)
+      .or(`status.neq.in_progress,expires_at.lt.${nowIso}`)
+      .select("order_id");
+    claimed = Boolean(taken?.length);
+  } else if (insertError) {
+    throw new Error(`Could not lock order for dispatch: ${insertError.message}`);
+  }
 
-  if (activeClaim) {
+  // Another request may have finished between our first read and the claim.
+  const { data: fresh } = claimed
+    ? await supabase.from("orders").select("pathao_consignment_id").eq("id", order.id).single()
+    : { data: null };
+  const changed = fresh && (fresh.pathao_consignment_id || null) !== (order.pathao_consignment_id || null);
+
+  if (!claimed || changed) {
     const error: any = new Error(
-      `Dispatch for order ${order.shopify_order_name || order.id} is already in progress. Please wait a moment.`
+      `Dispatch for order ${order.shopify_order_name || order.id} is already in progress or done. Please refresh.`
     );
     error.statusCode = 409;
     throw error;
   }
-
-  // Acquire atomic claim with a 2-minute window
-  const claimExpiresAt = new Date(Date.now() + 120_000).toISOString();
-  await supabase.from("dispatch_claims").upsert(
-    {
-      order_id: order.id,
-      claimed_at: nowIso,
-      status: "in_progress",
-      expires_at: claimExpiresAt,
-      error_message: null,
-    },
-    { onConflict: "order_id" }
-  );
 
   try {
     // Get settings for store_id and special instructions
@@ -238,6 +246,9 @@ export async function executeDispatchOrder(params: DispatchParams, profileId?: s
       : settings.pathao_special_instruction;
   }
 
+  const item_quantity = requestedQuantity || getTotalQuantity(order.line_items);
+  const item_description = requestedDescription?.trim() || buildItemDescription(order.line_items);
+
   // 1. Create Pathao order
   const pathaoResponse = await createPathaoOrder({
     store_id: pathaoStoreId,
@@ -253,7 +264,7 @@ export async function executeDispatchOrder(params: DispatchParams, profileId?: s
     item_quantity,
     item_weight,
     amount_to_collect: finalAmount,
-    item_description: item_description || (order.line_items as any[])[0]?.title,
+    item_description,
     special_instruction: finalInstruction,
   });
 
@@ -478,7 +489,7 @@ export async function executeDispatchOrder(params: DispatchParams, profileId?: s
           .replace(/\{\{order_id\}\}/g, order.shopify_order_name || order.id)
           .replace(/\{\{customer_name\}\}/g, recipient_name || order.customer_name || "Customer")
           .replace(/\{\{tracking_url\}\}/g, trackingUrl)
-          .replace(/\{\{total_price\}\}/g, String(amount_to_collect || order.total_price || "0"));
+          .replace(/\{\{total_price\}\}/g, String(finalAmount));
 
         await sendSMS(phone, msg, false, `dispatch_${order.id}_${consignment_id}`, {
           orderId: order.shopify_order_id,

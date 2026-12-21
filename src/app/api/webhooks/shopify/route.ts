@@ -510,6 +510,7 @@ async function upsertOrder(supabase: any, payload: ShopifyOrderWebhookPayload, i
     variant_id: item.variant_id || null,
     title: item.title,
     quantity: item.quantity,
+    current_quantity: item.current_quantity,
     price: parseFloat(item.price),
     sku: item.sku,
     variant_title: item.variant_title,

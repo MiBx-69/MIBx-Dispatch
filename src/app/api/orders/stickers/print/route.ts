@@ -1,3 +1,4 @@
+import { isStickerRequestAllowed } from "@/lib/sticker-auth";
 import { NextRequest, NextResponse } from "next/server";
 import { fetchOrderStickersData } from "@/lib/order-sticker-service";
 import { generateOrderStickersHtml } from "@/lib/order-sticker-printer";
@@ -51,6 +52,10 @@ export async function GET(req: NextRequest) {
           },
         }
       );
+    }
+
+    if (!(await isStickerRequestAllowed(req))) {
+      return new NextResponse("Unauthorized", { status: 401, headers: getCorsHeaders(origin) });
     }
 
     const result = await fetchOrderStickersData(ids);

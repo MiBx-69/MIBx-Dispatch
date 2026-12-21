@@ -69,8 +69,8 @@ export default async function PrintOrderStickersPage({ searchParams }: PrintOrde
 
   const isEmbedded = params.embedded === "true" || params.embedded === "1";
 
-  // If not authenticated and not embedded in Shopify Admin, redirect to login
-  if (!isAuthenticated && !isEmbedded) {
+  // If not authenticated redirect to login
+  if (!isAuthenticated) {
     redirect("/login");
   }
 

@@ -6,6 +6,8 @@ vi.mock("@/lib/supabase/server", () => ({
   createServiceClient: vi.fn(),
 }));
 
+vi.mock("@/lib/sticker-auth", () => ({ isStickerRequestAllowed: vi.fn(async () => true) }));
+
 describe("POST /api/orders/stickers", () => {
   beforeEach(() => {
     vi.clearAllMocks();

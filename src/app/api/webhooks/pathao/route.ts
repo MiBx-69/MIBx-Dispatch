@@ -44,14 +44,13 @@ async function resolvePathaoWebhookSecret(): Promise<string> {
     // ignore DB lookup error during fallback
   }
 
-  return DEFAULT_PATHAO_WEBHOOK_SECRET;
+  return "";
 }
 
-function buildResponseHeaders(secret: string): Record<string, string> {
-  const finalSecret = secret?.trim() || DEFAULT_PATHAO_WEBHOOK_SECRET;
+function buildResponseHeaders(): Record<string, string> {
   return {
     "Content-Type": "application/json",
-    "X-Pathao-Merchant-Webhook-Integration-Secret": finalSecret,
+    "X-Pathao-Merchant-Webhook-Integration-Secret": DEFAULT_PATHAO_WEBHOOK_SECRET,
   };
 }
 
@@ -60,17 +59,13 @@ function buildResponseHeaders(secret: string): Record<string, string> {
  * Health / integration handshake endpoint for Pathao Webhook verification.
  */
 export async function GET(request?: NextRequest) {
-  const incomingSecret =
-    request?.headers.get("x-pathao-merchant-webhook-integration-secret")?.trim() || "";
-  const configuredSecret = await resolvePathaoWebhookSecret();
-  const secret = incomingSecret || configuredSecret || DEFAULT_PATHAO_WEBHOOK_SECRET;
   return NextResponse.json(
     {
       status: "success",
       message: "Pathao Webhook Endpoint Active",
       webhook_url: "https://orders.universesraw.com/api/webhooks/pathao",
     },
-    { status: 200, headers: buildResponseHeaders(secret) }
+    { status: 200, headers: buildResponseHeaders() }
   );
 }
 
@@ -79,13 +74,9 @@ export async function GET(request?: NextRequest) {
  * URL reachability check for Pathao Webhook registration.
  */
 export async function HEAD(request?: NextRequest) {
-  const incomingSecret =
-    request?.headers.get("x-pathao-merchant-webhook-integration-secret")?.trim() || "";
-  const configuredSecret = await resolvePathaoWebhookSecret();
-  const secret = incomingSecret || configuredSecret || DEFAULT_PATHAO_WEBHOOK_SECRET;
   return new NextResponse(null, {
     status: 200,
-    headers: buildResponseHeaders(secret),
+    headers: buildResponseHeaders(),
   });
 }
 
@@ -108,9 +99,7 @@ export async function POST(request: NextRequest) {
   const incomingIntegrationSecret =
     request.headers.get("x-pathao-merchant-webhook-integration-secret")?.trim() || "";
   const configuredSecret = await resolvePathaoWebhookSecret();
-  const effectiveSecret =
-    incomingIntegrationSecret || configuredSecret || DEFAULT_PATHAO_WEBHOOK_SECRET;
-  const responseHeaders = buildResponseHeaders(effectiveSecret);
+  const responseHeaders = buildResponseHeaders();
 
   // Reject oversized payloads (> 1MB)
   if (rawBody.length > 1_048_576) {
@@ -164,20 +153,6 @@ export async function POST(request: NextRequest) {
     merchantOrderId === "TS-123";
 
   if (isTestOrHandshake) {
-    // If Pathao passes a new integration secret during handshake, persist to DB for subsequent events
-    if (incomingIntegrationSecret && incomingIntegrationSecret !== configuredSecret) {
-      try {
-        const supabase = createServiceClient();
-        await supabase
-          .from("app_settings")
-          .update({ pathao_webhook_secret: incomingIntegrationSecret })
-          .not("id", "is", null);
-        cachedSecret = incomingIntegrationSecret;
-      } catch (syncErr) {
-        console.warn("[Pathao Webhook] Auto-sync integration secret warning:", syncErr);
-      }
-    }
-
     try {
       const supabase = createServiceClient();
       await supabase.from("webhook_logs").insert({
@@ -207,20 +182,14 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Enforce secret validation on all real parcel/financial events
-  if (effectiveSecret) {
-    const isValid = verifyPathaoWebhook(
-      rawBody,
-      incomingSignature,
-      effectiveSecret
-    );
-    if (!isValid) {
-      console.error("[Pathao Webhook] Invalid or missing X-PATHAO-Signature");
-      return NextResponse.json(
-        { error: "Unauthorized: Invalid X-PATHAO-Signature" },
-        { status: 401, headers: responseHeaders }
-      );
-    }
+  // Only our configured secret is trusted; the public handshake value never is.
+  if (
+    !configuredSecret ||
+    configuredSecret === DEFAULT_PATHAO_WEBHOOK_SECRET ||
+    !verifyPathaoWebhook(rawBody, incomingSignature, configuredSecret)
+  ) {
+    console.error("[Pathao Webhook] Invalid signature or secret not configured");
+    return NextResponse.json({ error: "Unauthorized: Invalid X-PATHAO-Signature" }, { status: 401, headers: responseHeaders });
   }
 
   // 3. Validate required fields for non-handshake events

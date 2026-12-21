@@ -1,5 +1,6 @@
 "use client";
 
+import { buildItemDescription } from "@/lib/pathao/item-description";
 import { useState, useEffect, useMemo } from "react";
 import { toast } from "sonner";
 import { X, Truck, MapPin, Package, DollarSign, Weight, AlertTriangle, CheckCircle2, RotateCw } from "lucide-react";
@@ -51,7 +52,7 @@ export function DispatchModal({ order, storeId, onClose, onSuccess }: DispatchMo
     amount_to_collect: (order.financial_status || "").toLowerCase() === "paid"
       ? "0"
       : String(order.cod_amount !== undefined && order.cod_amount !== null ? order.cod_amount : (order.total_price || 0)),
-    item_description: lineItems.map((i: any) => i.title).join(", ").slice(0, 100),
+    item_description: buildItemDescription(lineItems),
     special_instruction: order.note || "",
   });
 

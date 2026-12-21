@@ -169,6 +169,7 @@ async function upsertShopifyOrder(supabase: any, shopifyOrder: any, isFullSync: 
       price: parseFloat(e.node.originalUnitPriceSet?.shopMoney?.amount || "0"),
       sku: e.node.sku,
       variant_title: e.node.variantTitle,
+      current_quantity: e.node.currentQuantity,
       weight: null,
       weight_unit: null,
       image: e.node.image?.url,

@@ -1,5 +1,5 @@
+import { isStickerRequestAllowed } from "@/lib/sticker-auth";
 import { NextRequest, NextResponse } from "next/server";
-import { verifyShopifySessionToken } from "@/lib/shopify-session-token";
 import { fetchOrderStickersData } from "@/lib/order-sticker-service";
 
 function getCorsHeaders(origin?: string | null): Record<string, string> {
@@ -38,16 +38,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Optional Shopify Session Token Verification if called from extension
-    const authHeader = req.headers.get("authorization");
-    const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.slice(7) : null;
-    const sessionToken = bodyToken || bearerToken;
-    if (sessionToken) {
-      try {
-        await verifyShopifySessionToken(sessionToken);
-      } catch (authErr) {
-        console.warn("[Order Stickers API] Session token verification skipped/failed:", authErr);
-      }
+    if (!(await isStickerRequestAllowed(req, bodyToken))) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: getCorsHeaders(req.headers.get("origin")) });
     }
 
     const result = await fetchOrderStickersData(rawOrderIds, customDiscountReasons);

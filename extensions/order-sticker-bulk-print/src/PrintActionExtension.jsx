@@ -42,7 +42,7 @@ function Extension() {
 
         // 3. Build printable document URL for <s-admin-print-action src="...">
         const APP_ORIGIN = "https://orders.universesraw.com";
-        const printUrl = `${APP_ORIGIN}/api/orders/stickers/print?ids=${cleanIds.join(",")}`;
+        const printUrl = `${APP_ORIGIN}/api/orders/stickers/print?ids=${cleanIds.join(",")}&token=${encodeURIComponent(token)}`;
         setSrc(printUrl);
 
         // 4. Fetch validated sticker batch from backend
