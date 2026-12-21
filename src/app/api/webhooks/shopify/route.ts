@@ -1,8 +1,10 @@
-import { type NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse, after } from "next/server";
 import { verifyShopifyWebhook } from "@/lib/shopify/client";
 import { createServiceClient } from "@/lib/supabase/server";
 import { logOrderEvent } from "@/lib/audit";
 import type { ShopifyOrderWebhookPayload } from "@/types/database";
+
+export const maxDuration = 60;
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();
@@ -97,12 +99,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ received: true, ignored: true }, { status: 200 });
   }
 
-  // Await the processing to ensure it completes before the serverless function terminates
-  try {
-    await processShopifyWebhook(topic, payload);
-  } catch (err) {
-    console.error("Webhook processing error:", err);
-  }
+  // Shopify marks a delivery failed after 5 seconds, so reply first and process afterwards.
+  after(() =>
+    processShopifyWebhook(topic, payload).catch((err) => console.error("Webhook processing error:", err))
+  );
 
   return NextResponse.json({ received: true }, { status: 200 });
 }
